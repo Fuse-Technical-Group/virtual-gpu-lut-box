@@ -28,7 +28,7 @@ uv run invoke format    # Format code with ruff
 uv run invoke lint      # Lint with ruff
 uv run invoke typecheck # Type check with pyright
 uv run invoke spell     # Spell check with codespell
-uv run invoke security  # Security analysis (bandit + safety)
+uv run invoke security  # Security analysis (bandit + uv audit)
 ```
 
 ### Running Tests
@@ -81,7 +81,7 @@ uv run invoke docs-serve
 
 ### Security
 - **Bandit**: Static analysis for security issues
-- **Safety**: Dependency vulnerability scanning
+- **uv audit**: Scans locked dependencies for known vulnerabilities
 - **Pattern checking**: Automated detection of banned patterns
 
 ### Testing
