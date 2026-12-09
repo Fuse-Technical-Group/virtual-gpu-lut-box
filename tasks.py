@@ -105,37 +105,16 @@ def spell(ctx: Context, fix: bool = False) -> None:
 
 @task
 def security(ctx: Context) -> None:
-    """Run security analysis with bandit and safety."""
+    """Runs bandit on the source and audits locked dependencies for known vulnerabilities."""
     print("🔒 Running security analysis with bandit...")
     ctx.run("bandit -r src/virtual_gpu_lut_box")
     print("✅ Bandit analysis completed")
 
-    print("🔒 Checking dependencies for vulnerabilities with safety...")
-    # Try multiple methods to get Safety API key
-    import os
-
-    api_key = None
-
-    # Method 1: Environment variable
-    api_key = os.environ.get("SAFETY_API_KEY")
-
-    # Method 2: Bitwarden CLI (if available and unlocked)
-    if not api_key:
-        try:
-            result = ctx.run("bw get password safety-api-key", hide=True, warn=True)
-            if result.ok:
-                api_key = result.stdout.strip()
-                print("  Retrieved API key from Bitwarden")
-        except Exception as e:
-            print(f"  Bitwarden CLI not available: {e}")
-            # Continue without API key, will fall back to deprecated command
-
-    if api_key:
-        ctx.run(f"SAFETY_API_KEY='{api_key}' safety scan --stage development")
-    else:
-        print("  No API key found, using deprecated check command")
-        ctx.run("safety check")
-    print("✅ Safety scan completed")
+    print("🔒 Auditing locked dependencies with uv audit...")
+    # `uv audit` is a uv preview feature, so it must be enabled explicitly.
+    # --locked fails the audit when uv.lock is out of date with pyproject.toml.
+    ctx.run("uv audit --preview-features audit --locked")
+    print("✅ Dependency audit completed")
 
 
 @task
