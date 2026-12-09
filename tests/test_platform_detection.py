@@ -4,6 +4,7 @@
 
 """Tests for platform detection functionality."""
 
+import platform
 from unittest.mock import Mock, patch
 
 import pytest
@@ -12,6 +13,9 @@ from virtual_gpu_lut_box.gpu_texture_stream.factory import (
     PlatformNotSupportedError,
     StreamingFactory,
 )
+
+# Spout (Windows) and Syphon (macOS) are the only texture streaming frameworks.
+STREAMING_PLATFORMS = ("Windows", "Darwin")
 
 
 class TestPlatformDetection:
@@ -62,12 +66,21 @@ class TestPlatformDetection:
         ):
             StreamingFactory.create_backend("test", 100, 200)
 
-    def test_get_available_backends(self) -> None:
-        """Test getting available backends."""
-        backends = StreamingFactory.get_available_backends()
-        assert isinstance(backends, list)
-        # Should contain at least one backend (Windows is always registered)
-        assert len(backends) >= 1
+    @pytest.mark.skipif(
+        platform.system() not in STREAMING_PLATFORMS,
+        reason="platform has no texture streaming backend",
+    )
+    def test_get_available_backends_lists_current_platform(self) -> None:
+        """Lists only the current platform's backend, which is the only one registered."""
+        assert StreamingFactory.get_available_backends() == [platform.system()]
+
+    @pytest.mark.skipif(
+        platform.system() in STREAMING_PLATFORMS,
+        reason="platform has a texture streaming backend",
+    )
+    def test_get_available_backends_empty_without_streaming_framework(self) -> None:
+        """Returns an empty list on a platform without Spout or Syphon, such as Linux."""
+        assert StreamingFactory.get_available_backends() == []
 
     def test_platform_info_completeness(self) -> None:
         """Test that platform info contains expected keys."""
