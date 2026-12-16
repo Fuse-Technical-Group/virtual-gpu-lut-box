@@ -1,0 +1,9 @@
+extends: occurrence
+message: "Keep sentences to 35 words or fewer. Split this one where its argument turns."
+level: warning
+# Prose for a reader in a hurry averages near 18 words a sentence. The cap
+# catches the run-on, not the long-but-clear sentence, so it sits well above
+# that average. Code spans are out of scope, so an identifier counts nothing.
+scope: sentence
+max: 35
+token: '\b\w+(?:[''’-]\w+)*\b'

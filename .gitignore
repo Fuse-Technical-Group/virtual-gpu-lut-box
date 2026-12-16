@@ -229,3 +229,6 @@ Desktop.ini
 # Invoke
 .invoke.yaml
 .invoke.yml
+
+# Installed by `vale sync` from the Packages pin in .vale.ini.
+styles/Google/
