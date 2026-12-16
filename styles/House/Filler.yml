@@ -1,0 +1,14 @@
+extends: existence
+message: "Omit '%s'. It carries no information."
+level: warning
+ignorecase: true
+# Words that soften or pad a sentence without changing what it says.
+# Requirements.FillerPhrases covers the longer phrases in governance files;
+# this rule covers reader-facing pages, which that style does not lint.
+tokens:
+  - very
+  - simply
+  - just
+  - basically
+  - please note
+  - in order to

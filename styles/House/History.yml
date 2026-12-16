@@ -1,0 +1,16 @@
+extends: existence
+message: "State the current shape. How it came to be belongs in git log, not a reader-facing page ('%s')."
+link: https://developers.google.com/style/timeless-documentation
+level: warning
+ignorecase: true
+# Google.Timeless catches words that date a page ('currently', 'soon'). This
+# rule catches the other half: narrating a retired design. 'no longer' and
+# 'used to' are left out, because 'no longer matches' states a present
+# condition and 'used to check' states a purpose.
+tokens:
+  - previously
+  - formerly
+  - originally
+  - in the past
+  - used to be
+  - (?:was|were|has been|have been) (?:replaced|retired|removed|renamed|superseded)

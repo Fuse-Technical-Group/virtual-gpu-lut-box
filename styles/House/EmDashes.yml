@@ -1,0 +1,11 @@
+extends: occurrence
+message: "Use at most one em-dash per paragraph. Split the sentence, or use a comma or parentheses."
+link: https://developers.google.com/style/dashes
+level: warning
+# An em-dash interrupts. One per paragraph sets an aside apart; a second
+# turns the paragraph into a chain of interruptions, and two dashes in one
+# sentence often splice independent clauses. Google's own EmDash rule checks
+# spacing, not frequency, so the two rules do not overlap.
+scope: paragraph
+max: 1
+token: '—'

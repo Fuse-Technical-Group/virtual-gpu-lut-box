@@ -1,31 +1,55 @@
-# Virtual GPU LUT Box
+# virtual-gpu-lut-box
 
-Enhance professional color grading workflows with a cross-platform Python
-package for network-to-GPU streaming of color correction LUTs from OpenGradeIO
-(aka Pomfort Livegrade) to GPU LUT processors via Spout (Windows) and Syphon
-(macOS).
+virtual-gpu-lut-box turns a computer into a LUT box that live grading
+software controls over the network. A LUT, or lookup table, is a color
+transform stored as a grid of output colors: for a 3D LUT, one entry for
+each point in a cube of input colors. Grading software sends a new LUT
+every time the colorist changes the grade. This package receives each one
+and publishes it as a GPU texture, so a real-time renderer or media server
+on the same computer can apply it in a shader. The grade then runs on the
+GPU beside the content, instead of in a hardware box between the source
+and the display.
 
-## Features
+The package keeps the LUT in 32-bit floating point from the network to the
+GPU. It never rounds to 8 bits, so values outside the 0 to 1 range survive,
+which HDR and creative LUTs depend on. It accepts a cube of any size, from
+small preview LUTs to 64×64×64 and beyond, and adapts the texture to each
+LUT as it arrives.
 
-- **Network-to-GPU LUT Streaming**: Direct OpenGradeIO to GPU texture streaming
-- **Adaptive LUT Sizes**: Support for any LUT size (16x16x16, 33x33x33,
-  64x64x64, etc.)
-- **Precision Preservation**: 32-bit float only - no 8-bit conversion or
-  quantization
-- **Hald Image Conversion**: Efficient 3D→2D texture format conversion for GPU
-  shaders
-- **Cross-Platform Streaming**: Spout on Windows, Syphon on macOS
-- **Channel-Aware Streaming**: Automatic stream naming based on OpenGradeIO
-  channels/instances
-- **HDR/Creative LUT Support**: Values outside [0,1] range preserved exactly
-- **Reference Shaders**: Easy-to-fork reference shaders implementing
-  tetrahedral interpolation, pre-built solutions for Touch Designer and Pixera
-- **High-Performance Architecture**: Multi-process server with multi-threaded
-  client handling for concurrent connections
+## How it works
+
+The grading software speaks OpenGradeIO, the network protocol that
+[Pomfort Livegrade](https://pomfort.com/livegrade/) uses to drive LUT
+boxes. virtual-gpu-lut-box listens for it on TCP port 8089 and decodes each
+LUT it receives.
+
+A shader samples a 3D LUT most easily from a 2D image, so the package lays
+the cube out as a Hald image. The image holds one square slice of the cube
+for each blue level, placed side by side. A 33×33×33 LUT becomes an image 1089 pixels
+wide and 33 high, and a 64×64×64 LUT becomes one 4096 by 64. The image is
+RGBA in 32-bit float, with alpha fixed at 1.
+
+The image leaves the package through a texture-sharing framework, which
+hands a GPU texture from one program to another on the same computer
+without a copy through the CPU. On Windows that framework is
+[Spout](https://spout.zeal.co/), and on macOS it's
+[Syphon](http://syphon.v002.info/). Linux has no equivalent, so the package
+doesn't run there.
+
+Each texture is published as a named stream. Grading software can address
+several channels on one LUT box, and each channel gets its own stream,
+named `vglb-lut-<channel>`. A LUT that names no channel goes to the base
+stream, `OpenGradeIO-LUT` unless you choose another name.
+
+The server runs in a separate process, and each grading connection gets its
+own thread. Network traffic therefore never stalls the program that embeds
+the server.
 
 ## Installation
 
-### From Source
+virtual-gpu-lut-box needs Python 3.11 and [uv](https://docs.astral.sh/uv/).
+It requires 3.11 exactly, because that's the Python that TouchDesigner
+2023.x embeds. Clone the repository and install the dependencies:
 
 ```bash
 git clone https://github.com/Fuse-Technical-Group/virtual-gpu-lut-box
@@ -33,305 +57,153 @@ cd virtual-gpu-lut-box
 uv sync
 ```
 
-### From PyPI (not yet published)
-
-This package is not yet published to PyPI. Once published, it will be
-installable with [uv](https://docs.astral.sh/uv/getting-started/installation/)
-or pip:
+The package isn't published to PyPI. To use it from another uv project,
+add it from Git instead:
 
 ```bash
-uv add virtual-gpu-lut-box
-# or
-pip install virtual-gpu-lut-box
+uv add git+https://github.com/Fuse-Technical-Group/virtual-gpu-lut-box
 ```
 
-Platform-specific streaming dependencies (Spout for Windows, Syphon for macOS)
-are installed automatically based on your operating system.
+Either way, uv installs the texture-sharing dependencies that your
+operating system needs. Those are Spout on Windows, and Syphon with Metal on
+macOS.
 
 ## Usage
 
-### Command Line
+### Run the server
 
-Start the OpenGradeIO network server. The `vglb` command is a short alias for
-`virtual-gpu-lut-box`.
+Start the server from the clone. It listens on every network interface,
+port 8089:
 
 ```bash
-# Listen for OpenGradeIO connections (default: 0.0.0.0:8089)
 uv run virtual-gpu-lut-box
-
-# Custom configuration
-uv run virtual-gpu-lut-box --host 0.0.0.0 --port 8089 --verbose
-
-# Localhost only (for development/testing)
-uv run virtual-gpu-lut-box --host 127.0.0.1
-
-# Custom base stream name for OpenGradeIO LUTs
-uv run virtual-gpu-lut-box --stream-name "MyProject-LUT" --verbose
-
-# Show system information and exit
-uv run virtual-gpu-lut-box --info
 ```
 
-### Network Configuration
+`vglb` is a short alias for `virtual-gpu-lut-box`. The command takes these
+options:
 
-- **Default (`0.0.0.0`)**: Listens on all network interfaces - accepts
-  connections from any machine
-- **Localhost (`127.0.0.1`)**: Only accepts connections from the same machine
-  (development/testing)
-- **Windows**: May require firewall rule for Python or port 8089 when using
-  `0.0.0.0`
-- **Security**: OpenGradeIO has no authentication - only use on trusted
-  production networks
+| Option | Effect |
+| --- | --- |
+| `--host` | Address to listen on. Defaults to `0.0.0.0`, every interface. |
+| `--port` | Port to listen on. Defaults to `8089`. |
+| `--stream-name` | Name of the base stream. Defaults to `OpenGradeIO-LUT`. |
+| `--info-logging` | Logs each LUT and connection. |
+| `-v`, `--verbose` | Logs debug detail. |
+| `--info` | Prints the platform and its texture backend, then exits. |
+| `--version` | Prints the version, then exits. |
 
-### Python API
+For example, to accept connections only from the same computer, and to
+name the base stream after your project:
 
-Embed the LUT server directly in your Python application rather than running
-the CLI as an external process.
+```bash
+uv run virtual-gpu-lut-box --host 127.0.0.1 --stream-name MyProject-LUT
+```
 
-The server spawns a separate process to avoid Python GIL blocking, so network
-I/O does not stall your main application.
+OpenGradeIO has no authentication, so anyone who can reach the port can
+change the grade. Run the server only on a trusted production network. On
+Windows, the firewall may block the port when the server listens on
+`0.0.0.0`. If it does, add a firewall rule that allows Python or port 8089.
+
+On macOS, Syphon prints debug lines such as
+`SYPHON DEBUG: SyphonServer: Server deallocing, name: (null)` when a stream
+closes. They come from the framework's normal cleanup and need no action.
+
+### Connect the grading software
+
+In your grading software, add a LUT box at the hostname or address of the
+computer running the server. Livegrade has no device type of its own for
+this package. Choose the `PomfortVL for Unreal Engine` device instead,
+which speaks the same protocol, and Livegrade lists the box with a `U`
+badge beside it.
+
+### Apply the LUT in a shader
+
+The repository ships GLSL shaders that read a stream and apply the LUT
+with tetrahedral interpolation. Tetrahedral interpolation blends the four
+nearest LUT entries rather than the eight that trilinear uses, and holds
+neutral grays more faithfully. Each shader detects the LUT size from the
+texture, so it needs no configuration. They're short enough to fork for
+another program.
+
+| Program | Shader | Texture sharing | Setup |
+| --- | --- | --- | --- |
+| TouchDesigner | `client_integrations/td_hald_lut.glsl` | Spout or Syphon | [TouchDesigner guide](docs/guides/td-setup.md) |
+| Pixera | `client_integrations/pixera_hald_lut.glsl` | Spout | [Pixera guide](docs/guides/pixera-setup.md) |
+
+The shaders apply the full LUT to input values from 0 to 1, and clamp
+anything brighter to the LUT's edge. A highlight brighter than 1 therefore takes
+the transform of the LUT's white. That suits display-referred work, where
+the LUT grades diffuse surfaces such as skin and scenery and bright
+highlights should stay neutral: real-time rendering, and live events.
+
+Scene-referred HDR, which spans many stops of exposure, needs more than
+that. A shaper curve, such as log2 or PQ, would compress the range into 0
+to 1 before the LUT and expand it afterwards, and the shaders don't
+include one. If your workflow needs it, open an issue that describes the
+workflow.
+
+### Embed the server in Python
+
+A Python program can run the server itself instead of launching the
+command. The server still runs in its own process, so `start()` returns at
+once:
 
 ```python
 from virtual_gpu_lut_box import VirtualGPULUTBoxServer
 
-# Start OpenGradeIO server with GPU streaming (default: 0.0.0.0:8089)
-server = VirtualGPULUTBoxServer(stream_name="OpenGradeIO-LUT", verbose=False)
-
+server = VirtualGPULUTBoxServer(stream_name="OpenGradeIO-LUT")
 server.start()
-# Server runs in background process (non-blocking)
 
-# Or specify custom host/port:
-# server = VirtualGPULUTBoxServer(host="0.0.0.0", port=8089)
+# The program keeps running while the server streams LUTs.
+
+server.stop()
 ```
 
-### Client Integration Shaders
-
-Pre-built GLSL shaders with tetrahedral interpolation for professional color
-accuracy:
-
-#### TouchDesigner
-
-- **File**: `client_integrations/td_hald_lut.glsl`
-- **Platforms**: Windows (Spout), macOS (Syphon)
-- Standard GLSL TOP shader with auto-detected LUT size
-- **[Setup Guide](docs/guides/td-setup.md)**
-
-#### Pixera
-
-- **File**: `client_integrations/pixera_hald_lut.glsl`
-- **Platforms**: Windows (Spout)
-- Struct-based shader format for Pixera media server
-- **[Setup Guide](docs/guides/pixera-setup.md)**
-
-### OpenGradeIO-Compatible Controller
-
-Point your OpenGradeIO-compatible grading software (such as Pomfort Livegrade)
-to `[hostname]`.
-
-- To accomplish this you will have to use the unfortunately named
-  `PomfortVL for Unreal Engine` "device", and your virtual-gpu-lut-box
-  compatible system will show up with a goofy `U` next to it in Livegrade.
-
-**Syphon Debug Messages**: You may see debug messages like
-`"SYPHON DEBUG: SyphonServer: Server deallocing, name: (null)"` - these are
-normal cleanup messages from the Syphon framework and can be safely ignored.
-
-## Platform Support
-
-| Platform | Streaming Backend | Precision | Format Support | Status |
-|----------|------------------|-----------|----------------|--------|
-| Windows  | Spout            | 32-bit float only | RGB/RGBA | ✅ Supported |
-| macOS    | Syphon           | 32-bit float only | RGB/RGBA (Metal) | ✅ Supported |
-| Linux    | None             | N/A | N/A | ❌ Not supported |
-
-## Architecture
-
-### Components
-
-- **HaldConverter**: Converts 3D LUTs to 2D Hald image format for GPU
-  consumption. Note that OpenGL texture orientation is different from numpy
-  orientation
-- **StreamingFactory**: Platform-aware factory with lazy initialization and
-  size adaptation
-- **SpoutBackend**: Windows Spout streaming with 32-bit float precision support
-- **SyphonBackend**: macOS Syphon streaming with Metal integration and 32-bit
-  float textures
-- **OpenGradeIOServer**: TCP server for OpenGradeIO BSON protocol
-- **OpenGradeIOLUTStreamer**: Integration layer with channel-aware streaming
-
-### LUT Format and Precision
-
-The package supports any cubic LUT size with automatic Hald image calculation:
-
-- **33x33x33 LUT**: 1089x33 Hald image (35,937 entries) - Standard
-- **64x64x64 LUT**: 4096x64 Hald image (262,144 entries) - High precision
-- **Format**: 32-bit float only (RGB or RGBA) for maximum precision
-- **Range**: Supports HDR/creative LUTs with values outside [0,1] range
-
-### HDR Handling
-
-**Current Implementation (Display-Referred Workflow):**
-
-The shader implementations use edge clamping for HDR values:
-
-- Input values in the `[0,1]` range receive full LUT transformation
-- Values `>1.0` are clamped to the LUT's white point
-- Appropriate for workflows where HDR highlights (specular reflections, bright
-  lights) should inherit the white point's color transform
-
-**Example Use Cases:**
-
-- Real-time rendering (TouchDesigner, game engines)
-- Live event production where LUTs grade diffuse surfaces (skin tones, scenery)
-- Workflows where bright highlights should remain neutral
-
-**Scene-Referred HDR Limitation:**
-
-For scene-referred HDR workflows spanning multiple exposure stops (e.g., -6 to
-+10 EV), a shaper curve (log2, PQ, ACES) would be needed to compress the full
-HDR range into `[0,1]` before LUT application, then expand back afterwards.
-**This is not currently implemented** but is planned for future development.
-
-If you need scene-referred HDR support, please open an issue describing your
-workflow.
-
-### OpenGradeIO Integration
-
-- **BSON Protocol**: Full support for OpenGradeIO virtual LUT box protocol
-- **Channel Awareness**: Automatic stream naming using `vglb-lut-{channel}`
-  format
-- **Lazy Initialization**: Streaming backend adapts to incoming LUT size
-  automatically
-- **Metadata Extraction**: Parse service, instance, and type information from
-  messages
-- **Error Handling**: Comprehensive error handling with detailed logging
+The constructor takes the same settings as the command line: `host`,
+`port`, `stream_name`, `verbose`, and `info_logging`.
 
 ## Development
 
-### Setup
-
-`uv sync` installs the development dependency group (linting, testing,
-building tools) along with the package.
+`uv sync` also installs the development tools. The project runs its tasks
+through [Invoke](https://www.pyinvoke.org/), and
+[docs/tasks.md](docs/tasks.md) describes each one. These are the ones you
+need most:
 
 ```bash
-git clone https://github.com/Fuse-Technical-Group/virtual-gpu-lut-box
-cd virtual-gpu-lut-box
-uv sync
+uv run invoke quality   # format, lint, type check, spelling, security, banned patterns
+uv run invoke test      # tests with coverage
+uv run invoke build     # wheel and source distribution
+uv run invoke all       # clean, then quality, test, and build
 ```
 
-### Development Tasks
+Run `uv run invoke --list` for the rest. CI runs `invoke quality` and
+`invoke test` on Windows and macOS.
 
-This project uses [Invoke](https://pyinvoke.org/) for task automation. See
-[Tasks documentation](docs/tasks.md) for full details.
-
-```bash
-# Run all quality checks
-uv run invoke quality
-
-# Build the package
-uv run invoke build
-
-# Run complete CI/CD pipeline
-uv run invoke all
-
-# Format and lint code
-uv run invoke format lint
-
-# Run tests with coverage
-uv run invoke test
-
-# Type checking with Pyright
-uv run invoke typecheck
-
-# Spell checking with codespell
-uv run invoke spell
-
-# Security analysis with bandit
-uv run invoke security
-
-# Check for banned code patterns
-uv run invoke check-patterns
-```
-
-### Building Shaders
-
-Client integration shaders are generated from source templates:
+The shaders in `client_integrations/` are generated, and Git tracks the
+output. Edit the sources in `client_integrations/src/` instead: the shared
+interpolation code is in `hald_lut_core.glsl`, and each program has its own
+template. Then build them again:
 
 ```bash
-# Build all shaders
 uv run python client_integrations/build_shaders.py
-
-# Clean generated shaders
-uv run python client_integrations/build_shaders.py --clean
 ```
 
-**Sources**:
-
-- `client_integrations/src/hald_lut_core.glsl` - Shared tetrahedral
-  interpolation functions
-- `client_integrations/src/*.template.glsl` - Platform-specific wrappers
-- `client_integrations/*.glsl` - Generated shaders (tracked in git)
-
-### Code Quality
-
-The project uses modern Python tooling:
-
-- **Pyright**: Fast, accurate type checking
-- **Ruff**: Ultra-fast Python linter and formatter
-- **codespell**: Comprehensive spell checking for code and documentation
-- **Bandit**: Security analysis for Python code
-- **TID Rules**: Enforced fully qualified imports for better maintainability
-- **32-bit Float Support**: Custom Metal type stubs for macOS, enforced
-  precision preservation
-- **Exception Handling**: No silent failures - all exceptions are properly
-  handled
-- **Format Validation**: Strict validation that errors on unsupported formats
-- **Pattern Checking**: Automated detection of banned code patterns
-
-### Manual Commands
-
-```bash
-# Testing
-uv run pytest
-
-# Linting and formatting
-uv run ruff check src tests
-uv run ruff format src tests
-
-# Type checking
-uv run pyright
-
-# Spell checking
-uv run codespell
-
-# Security analysis
-uv run bandit -r src/virtual_gpu_lut_box
-
-# Building
-uv build
-```
+Add `--clean` to delete the generated shaders before the build.
 
 ## Contributing
 
-1. Fork the repository
-2. Create a feature branch
-3. Make your changes
-4. Add tests
-5. Run the test suite (`uv run invoke quality`)
-6. Submit a pull request
+Fork the repository and work on a branch. Add tests for your change, and
+run `uv run invoke quality` and `uv run invoke test` before you open a pull
+request.
 
 ## License
 
-Copyright (c) 2025, [Fuse Technical Group](https://fuse-tg.com/)
-
+Copyright (c) 2025, [Fuse Technical Group](https://fuse-tg.com/).
 Licensed under the [BSD 3-Clause License](./LICENSES/BSD-3-Clause.txt).
 
 ## Acknowledgments
 
-- [Spout](https://spout.zeal.co/) for Windows texture sharing
-- [Syphon](http://syphon.v002.info/) for macOS texture sharing
-- [PyObjC](https://pyobjc.readthedocs.io/) for Metal framework integration on
-  macOS
-- The OpenGL and GPU shader communities
-
-Happy Grading! 🎨
+- [Spout](https://spout.zeal.co/) for texture sharing on Windows.
+- [Syphon](http://syphon.v002.info/) for texture sharing on macOS.
+- [PyObjC](https://pyobjc.readthedocs.io/) for Metal on macOS.
+- The OpenGL and GPU shader communities.

@@ -31,7 +31,7 @@ jobs:
   governance:
     needs: classify
     if: needs.classify.outputs.derived_release_commit != 'true' && needs.classify.outputs.promotion_pr != 'true'
-    uses: repentsinner/symphonize/.github/workflows/governance-lint.yml@1025d00f32bb7ffdfcddf0385be8e0935559b8c9 # notation--v0.2.12
+    uses: repentsinner/symphonize/.github/workflows/governance-lint.yml@abe7619a55234c215eb8f737959a4d57d9bb60ef # notation--v0.2.26
     with:
       readme-type: library
 
